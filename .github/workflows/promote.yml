@@ -1,9 +1,10 @@
+# Each module has its own releases, so the tag names the module (README.md).
 name: Promote stable release
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New immutable stable tag (vX.Y.Z)
+        description: New immutable module tag (<name>/vX.Y.Z)
         required: true
         type: string
 
@@ -21,7 +22,26 @@ jobs:
     if: github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     steps:
+      - name: Tag the module
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^[a-z0-9]+(-[a-z0-9]+)*/v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          repo="repos/$GITHUB_REPOSITORY"
+          found=$(gh api "$repo/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          # A retry finds its own tag. Never move an existing one.
+          if [[ -z "$found" ]]; then
+            test "$(gh api "$repo/git/ref/heads/dev" --jq .object.sha)" = "$GITHUB_SHA"
+            gh api "$repo/contents/modules/${TAG%%/*}?ref=$GITHUB_SHA" --silent
+            gh api -X POST "$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          else
+            test "$found" = "$GITHUB_SHA"
+          fi
+
+      # The action knows only vX.Y.Z versions, so main moves by publication ID.
       - uses: igorwojda/gha-release/promote@40f173408bcc29d9782d8423ac3b58c00a6b2d33 # v1.0.7
         with:
-          mode: manual
-          tag: ${{ inputs.tag }}
+          mode: published
+          tag: published-${{ github.sha }}
